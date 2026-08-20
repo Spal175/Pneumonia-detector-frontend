@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Particles Swarm - Lungs Scanner + Space-Time Fabric</title>
+    <style>body { margin: 0; overflow: hidden; background: #000; }</style>
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+        }
+    }
+    </script>
+</head>
+<body>
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+        import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+        import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+
+        // CONFIG
+        const COUNT = 16000;          // lungs
+        const FABRIC_COUNT = 12000;   // background fabric
+        const SPEED_MULT = 1;
+        const AUTO_SPIN = true;
+
+        // SETUP
+        const scene = new THREE.Scene();
+        scene.fog = new THREE.FogExp2(0x000000, 0.006);
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 3000);
+        camera.position.set(0, 25, 160);
+        
+        const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.autoRotate = AUTO_SPIN;
+        controls.autoRotateSpeed = 0.9;
+        controls.target.set(0, 10, 0);
+
+        // POST PROCESSING
+        const composer = new EffectComposer(renderer);
+        composer.addPass(new RenderPass(scene, camera));
+        const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 1.5, 0.4, 0.85);
+        bloomPass.strength = 1.7; bloomPass.radius = 0.55; bloomPass.threshold = 0.08;
+        composer.addPass(bloomPass);
+
+        // ========== LUNGS MESH ==========
+        const dummy = new THREE.Object3D();
+        const color = new THREE.Color();
+        const target = new THREE.Vector3();
+        
+        const geometry = new THREE.TetrahedronGeometry(0.28);
+        const material = new THREE.MeshBasicMaterial({ color: 0xffffff });
+        
+        const instancedMesh = new THREE.InstancedMesh(geometry, material, COUNT);
+        instancedMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        scene.add(instancedMesh);
+
+        const positions = [];
+        for(let i=0; i<COUNT; i++) {
+            positions.push(new THREE.Vector3((Math.random()-0.5)*80, (Math.random()-0.5)*80, (Math.random()-0.5)*80));
+            instancedMesh.setColorAt(i, color.setHex(0xff6688));
+        }
+
+        // ========== BACKGROUND FABRIC MESH ==========
+        const fabricDummy = new THREE.Object3D();
+        const fabricColor = new THREE.Color();
+        const fabricTarget = new THREE.Vector3();
+        
+        const fabricGeo = new THREE.TetrahedronGeometry(0.35);
+        const fabricMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+        
+        const fabricMesh = new THREE.InstancedMesh(fabricGeo, fabricMat, FABRIC_COUNT);
+        fabricMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        scene.add(fabricMesh);
+
+        const fabricPositions = [];
+        for(let i=0; i<FABRIC_COUNT; i++) {
+            fabricPositions.push(new THREE.Vector3((Math.random()-0.5)*200, (Math.random()-0.5)*200, (Math.random()-0.5)*60 - 80));
+            fabricMesh.setColorAt(i, fabricColor.setHex(0x2244aa));
+        }
+
+        // ========== SCAN LIGHT PLANE ==========
+        const scanGeo = new THREE.PlaneGeometry(160, 6);
+        const scanMat = new THREE.MeshBasicMaterial({
+            color: 0x00f0ff,
+            transparent: true,
+            opacity: 0.35,
+            side: THREE.DoubleSide,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false
+        });
+        const scanPlane = new THREE.Mesh(scanGeo, scanMat);
+        scanPlane.rotation.x = -Math.PI / 2;
+        scene.add(scanPlane);
+
+        const coreGeo = new THREE.PlaneGeometry(160, 1.2);
+        const coreMat = new THREE.MeshBasicMaterial({
+            color: 0xaaffff,
+            transparent: true,
+            opacity: 0.7,
+            side: THREE.DoubleSide,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false
+        });
+        const scanCore = new THREE.Mesh(coreGeo, coreMat);
+        scanCore.rotation.x = -Math.PI / 2;
+        scene.add(scanCore);
+
+        // CONTROL STUBS
+        const PARAMS = {
+            breath: 1.2, size: 55, spread: 1.0, scanSpeed: 1.0,
+            // fabric
+            scale: 220, freq: 1.8, amp: 14, speed: 0.9, wells: 2, pull: 12, twist: 1.6
+        };
+        const addControl = (id, label, min, max, val) => {
+            return PARAMS[id] !== undefined ? PARAMS[id] : val;
+        };
+        const setInfo = () => {};
+        const annotate = () => {};
+
+        // ANIMATION LOOP
+        const clock = new THREE.Clock();
+        
+        function animate() {
+            requestAnimationFrame(animate);
+            const delta = clock.getDelta();
+            const time = clock.getElapsedTime() * SPEED_MULT;
+            
+            controls.update();
+
+            // ===== SCAN LINE (ping-pong: top → bottom → top) =====
+            const size = PARAMS.size || 55;
+            const scanSpeed = PARAMS.scanSpeed || 1.0;
+            const scanTop = size * 0.85;
+            const scanBottom = -size * 0.75;
+            const scanSpan = scanTop - scanBottom;
+            
+            // Triangle wave for continuous back-and-forth motion
+            const cycle = (time * scanSpeed * 0.55) % 2.0;          // 0 → 2
+            const tri = cycle < 1.0 ? cycle : 2.0 - cycle;           // 0 → 1 → 0
+            const scanY = scanTop - tri * scanSpan;
+            
+            scanPlane.position.y = scanY;
+            scanCore.position.y = scanY;
+            
+            const pulse = 0.28 + 0.12 * Math.sin(time * 6);
+            scanMat.opacity = pulse;
+            coreMat.opacity = 0.55 + 0.25 * Math.sin(time * 8);
+
+            // ========== BACKGROUND FABRIC (nonchalant space-time) ==========
+            const fScale = addControl("scale", "Fabric Size", 40, 300, 220);
+            const fFreq  = addControl("freq", "Wave Frequency", 0.5, 6, 1.8);
+            const fAmp   = addControl("amp", "Wave Amplitude", 0, 30, 14);
+            const fSpeed = addControl("speed", "Flow Speed", 0, 4, 0.9);
+            const fWells = addControl("wells", "Gravity Wells", 0, 4, 2.0);
+            const fPull  = addControl("pull", "Well Strength", 0, 25, 12);
+            const fTwist = addControl("twist", "Shear Twist", 0, 6, 1.6);
+            
+            const t = time * fSpeed;
+            
+            for(let i = 0; i < FABRIC_COUNT; i++) {
+                const fi = i / (FABRIC_COUNT > 0 ? FABRIC_COUNT : 1);
+                
+                // deterministic pseudo-random UV from index
+                const u = (Math.sin(i * 12.9898) * 43758.5453) % 1.0;
+                const v = (Math.sin(i * 78.233) * 12345.6789) % 1.0;
+                
+                let x = (u * 2.0 - 1.0) * fScale;
+                let y = (v * 2.0 - 1.0) * fScale;
+                
+                // base wave field
+                const wave =
+                    Math.sin(x * 0.015 * fFreq + t) +
+                    Math.sin(y * 0.015 * fFreq - t * 0.75) +
+                    Math.sin((x + y) * 0.008 * fFreq + t * 0.4) * 0.5;
+                
+                let z = wave * fAmp - 90; // push far behind the lungs
+                
+                // moving gravity wells
+                const w1x = Math.sin(t * 0.25) * fScale * 0.38;
+                const w1y = Math.cos(t * 0.18) * fScale * 0.38;
+                
+                const w2x = Math.sin(t * 0.42 + 2.1) * fScale * 0.28;
+                const w2y = Math.cos(t * 0.33 + 1.2) * fScale * 0.28;
+                
+                const dx1 = x - w1x;
+                const dy1 = y - w1y;
+                const d1 = Math.sqrt(dx1 * dx1 + dy1 * dy1 + 6.0);
+                
+                const dx2 = x - w2x;
+                const dy2 = y - w2y;
+                const d2 = Math.sqrt(dx2 * dx2 + dy2 * dy2 + 6.0);
+                
+                const bend1 = -fPull / d1;
+                const bend2 = -fPull / d2;
+                
+                z += (bend1 + bend2) * (fWells > 1.0 ? 1.0 : fWells * 0.5);
+                
+                // shear twist
+                const ang = fTwist * (bend1 - bend2) * 0.015;
+                const cosA = Math.cos(ang);
+                const sinA = Math.sin(ang);
+                
+                const tx = x * cosA - y * sinA;
+                const ty = x * sinA + y * cosA;
+                
+                fabricTarget.set(tx, ty, z);
+                
+                // deep cool colors – nonchalant, not competing
+                const depth = Math.abs(z + 90) / (fAmp + 0.001);
+                const hue = (0.58 - depth * 0.35 + 0.04 * Math.sin(t * 0.5)) % 1.0;
+                const sat = 0.45 + 0.35 * depth;
+                const light = 0.12 + 0.35 * (1.0 - depth * 0.7);
+                
+                fabricColor.setHSL(hue, sat, light);
+                
+                // very subtle extra glow near wells
+                const nearWell = Math.min(1, 8 / d1) + Math.min(1, 8 / d2);
+                if (nearWell > 0.3) {
+                    fabricColor.offsetHSL(0.05, 0.1, 0.15 * nearWell);
+                }
+                
+                fabricPositions[i].lerp(fabricTarget, 0.06); // slower lerp = calmer feel
+                fabricDummy.position.copy(fabricPositions[i]);
+                fabricDummy.updateMatrix();
+                fabricMesh.setMatrixAt(i, fabricDummy.matrix);
+                fabricMesh.setColorAt(i, fabricColor);
+            }
+            fabricMesh.instanceMatrix.needsUpdate = true;
+            fabricMesh.instanceColor.needsUpdate = true;
+
+            // ========== LUNGS ==========
+            const count = COUNT;
+            for(let i=0; i<COUNT; i++) {
+                 const breath = addControl("breath", "Breathing Speed", 0, 3, 1.2);
+                 const size = addControl("size", "Lung Size", 30, 90, 55);
+                 const spread = addControl("spread", "Lung Spread", 0.6, 1.4, 1.0);
+                 
+                 const N = count;
+                 
+                 const nLeft   = Math.floor(N * 0.42);
+                 const nRight  = Math.floor(N * 0.42);
+                 const nTrach  = Math.floor(N * 0.08);
+                 const nBronchi = N - nLeft - nRight - nTrach;
+                 
+                 const breathFactor = 1 + 0.07 * Math.sin(time * breath);
+                 
+                 const rotY = time * 0.32;
+                 const cosR = Math.cos(rotY);
+                 const sinR = Math.sin(rotY);
+                 
+                 let px = 0, py = 0, pz = 0;
+                 let particleType = 0;
+                 
+                 const GOLDEN = Math.PI * (3 - Math.sqrt(5));
+                 
+                 function lungPoint(idx, total, side) {
+                     const f = (idx + 0.5) / total;
+                     const t = f;
+                     let ly = (0.5 - t) * size * 1.15;
+                     const baseRadius = size * 0.48 * (0.55 + 0.45 * t);
+                     const medialPull = 0.18 * size * (1 - Math.abs(t - 0.4) * 1.5);
+                     
+                     const angle = idx * GOLDEN;
+                     const r = baseRadius * Math.sqrt((idx % 1700) / 1700);
+                     
+                     let lx = Math.cos(angle) * r;
+                     let lz = Math.sin(angle) * r;
+                     
+                     lx = lx * 0.85 + side * (size * 0.32 * spread + medialPull * 0.3);
+                     if (side * lx < size * 0.15) {
+                         lx += side * 0.12 * size;
+                     }
+                     
+                     lz *= 0.75;
+                     
+                     const waist = 1 - 0.12 * Math.sin(t * Math.PI * 1.6);
+                     lx *= waist;
+                     lz *= waist;
+                     
+                     return { lx, ly, lz };
+                 }
+                 
+                 if (i < nLeft) {
+                     const j = i;
+                     const p = lungPoint(j, nLeft, -1);
+                     px = p.lx; py = p.ly; pz = p.lz;
+                     particleType = 0;
+                 } else if (i < nLeft + nRight) {
+                     const j = i - nLeft;
+                     const p = lungPoint(j, nRight, +1);
+                     px = p.lx; py = p.ly; pz = p.lz;
+                     particleType = 0;
+                 } else if (i < nLeft + nRight + nTrach) {
+                     const j = i - nLeft - nRight;
+                     const f = j / nTrach;
+                     py = size * 0.35 + f * size * 0.55;
+                     const angle = j * GOLDEN * 0.7;
+                     const r = size * 0.07 * Math.sqrt((j % 200) / 200);
+                     px = Math.cos(angle) * r;
+                     pz = Math.sin(angle) * r;
+                     particleType = 1;
+                 } else {
+                     const j = i - nLeft - nRight - nTrach;
+                     const isLeft = (j % 2 === 0);
+                     const side = isLeft ? -1 : 1;
+                     const branch = (j * 0.5) / (nBronchi * 0.5);
+                     const t = branch;
+                     
+                     px = side * (size * 0.08 + t * size * 0.38 * spread);
+                     py = size * 0.28 - t * size * 0.35;
+                     pz = (Math.sin(j * 2.7) * 0.12 + Math.cos(j * 1.9) * 0.08) * size * (0.3 + t);
+                     
+                     const thick = size * 0.045 * (1 - t * 0.5);
+                     const offA = ((j * 13) % 100) / 100 * Math.PI * 2;
+                     px += Math.cos(offA) * thick;
+                     pz += Math.sin(offA) * thick;
+                     particleType = 2;
+                 }
+                 
+                 px *= breathFactor;
+                 pz *= breathFactor;
+                 py *= 1 + (breathFactor - 1) * 0.4;
+                 
+                 const rx = px * cosR - pz * sinR;
+                 const rz = px * sinR + pz * cosR;
+                 px = rx; pz = rz;
+                 
+                 target.set(px, py, pz);
+                 
+                 // base colours
+                 if (particleType === 1) {
+                     color.setHSL(0.05, 0.25, 0.78);
+                 } else if (particleType === 2) {
+                     color.setHSL(0.0, 0.55, 0.55);
+                 } else {
+                     const hue = 0.98 + (i % 40) * 0.0004;
+                     const sat = 0.65 + (i % 17) * 0.008;
+                     const light = 0.48 + (i % 23) * 0.006;
+                     color.setHSL(hue, sat, light);
+                 }
+                 
+                 // scan highlight
+                 const distToScan = Math.abs(py - scanY);
+                 const scanWidth = 8.0;
+                 const intensity = Math.max(0, 1 - distToScan / scanWidth);
+                 
+                 if (intensity > 0.01) {
+                     const highlight = new THREE.Color(0x88ffff);
+                     const boost = intensity * intensity;
+                     color.lerp(highlight, boost * 0.85);
+                     color.multiplyScalar(1 + boost * 1.4);
+                 }
+                 
+                 if (i === 0) {
+                   setInfo("Lungs Scanner", "Breathing particle lungs with scan + space-time fabric background.");
+                   annotate("lungs_core", new THREE.Vector3(0, 0, 0), "Lungs");
+                 }
+
+                 positions[i].lerp(target, 0.12);
+                 dummy.position.copy(positions[i]);
+                 dummy.updateMatrix();
+                 instancedMesh.setMatrixAt(i, dummy.matrix);
+                 instancedMesh.setColorAt(i, color);
+            }
+            instancedMesh.instanceMatrix.needsUpdate = true;
+            instancedMesh.instanceColor.needsUpdate = true;
+
+            composer.render();
+        }
+        animate();
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            composer.setSize(window.innerWidth, window.innerHeight);
+        });
+    </script>
+</body>
+</html>

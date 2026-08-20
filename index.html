@@ -1,0 +1,1124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PneumoniaAI — Chest X-Ray Analysis</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+        }
+    }
+    </script>
+    <style>
+        *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+        :root {
+            --cyan: #00f0ff;
+            --pink: #ff6688;
+            --bg-panel: rgba(8, 10, 18, 0.18);
+            --bg-panel-hover: rgba(12, 15, 25, 0.28);
+            --border: rgba(0, 240, 255, 0.12);
+            --border-active: rgba(0, 240, 255, 0.35);
+            --text: #e0e6f0;
+            --text-dim: #7a8ba8;
+            --radius: 14px;
+            --font: 'Space Grotesk', system-ui, sans-serif;
+            --mono: 'JetBrains Mono', monospace;
+        }
+
+        body {
+            font-family: var(--font);
+            color: var(--text);
+            background: #000;
+            overflow-x: hidden;
+            min-height: 100vh;
+        }
+
+        /* ======================== THREE.JS CANVAS ======================== */
+        #three-canvas {
+            position: fixed;
+            top: 0; left: 0;
+            width: 100vw; height: 100vh;
+            z-index: 0;
+        }
+
+        /* ======================== UI LAYER ======================== */
+        #ui-layer {
+            position: relative;
+            z-index: 10;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }
+
+        /* ======================== GLASS PANELS ======================== */
+        .glass {
+            background: var(--bg-panel);
+            backdrop-filter: blur(6px);
+            -webkit-backdrop-filter: blur(6px);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            transition: border-color 0.3s, background 0.3s;
+        }
+        .glass:hover {
+            border-color: var(--border-active);
+            background: var(--bg-panel-hover);
+        }
+
+        /* ======================== TOP BAR ======================== */
+        .topbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 14px 28px;
+            margin: 16px 20px 0;
+            border-radius: var(--radius);
+        }
+        .topbar-brand {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-size: 1.15rem;
+            font-weight: 600;
+            letter-spacing: -0.02em;
+        }
+        .topbar-brand .icon {
+            width: 28px; height: 28px;
+            background: linear-gradient(135deg, var(--cyan), var(--pink));
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 14px;
+        }
+        .topbar-user {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+            font-size: 0.85rem;
+            color: var(--text-dim);
+        }
+        .topbar-user .email { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+        /* ======================== BUTTONS ======================== */
+        .btn {
+            font-family: var(--font);
+            font-weight: 500;
+            font-size: 0.85rem;
+            padding: 9px 20px;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            background: transparent;
+            color: var(--text);
+            cursor: pointer;
+            transition: all 0.25s;
+            letter-spacing: 0.01em;
+        }
+        .btn:hover { border-color: var(--cyan); color: #fff; }
+        .btn-primary {
+            background: linear-gradient(135deg, rgba(0,240,255,0.15), rgba(255,102,136,0.1));
+            border-color: var(--border-active);
+            color: #fff;
+        }
+        .btn-primary:hover {
+            background: linear-gradient(135deg, rgba(0,240,255,0.28), rgba(255,102,136,0.18));
+            box-shadow: 0 0 20px rgba(0,240,255,0.15);
+        }
+        .btn-danger { border-color: rgba(255,102,136,0.3); color: var(--pink); }
+        .btn-danger:hover { background: rgba(255,102,136,0.12); border-color: var(--pink); }
+        .btn:disabled { opacity: 0.4; cursor: not-allowed; pointer-events: none; }
+
+        /* ======================== INPUTS ======================== */
+        .input {
+            font-family: var(--font);
+            font-size: 0.88rem;
+            padding: 10px 14px;
+            width: 100%;
+            background: rgba(0,0,0,0.15);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            color: var(--text);
+            outline: none;
+            transition: border-color 0.25s;
+        }
+        .input:focus { border-color: var(--cyan); }
+        .input::placeholder { color: var(--text-dim); }
+        .input-group { display: flex; flex-direction: column; gap: 6px; }
+        .input-group label { font-size: 0.78rem; color: var(--text-dim); font-weight: 500; text-transform: uppercase; letter-spacing: 0.06em; }
+
+        /* ======================== AUTH PAGE ======================== */
+        .auth-wrapper {
+            flex: 1;
+            display: flex;
+            align-items: center;
+            justify-content: flex-start;
+            padding: 20px 0 20px 5vw;
+        }
+        .auth-card {
+            width: 100%;
+            max-width: 400px;
+            padding: 36px 32px;
+        }
+        .auth-card h1 {
+            font-size: 1.5rem;
+            font-weight: 700;
+            margin-bottom: 4px;
+            background: linear-gradient(135deg, #fff, var(--cyan));
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+        .auth-card .subtitle { color: var(--text-dim); font-size: 0.85rem; margin-bottom: 28px; }
+        .auth-card .form-stack { display: flex; flex-direction: column; gap: 16px; }
+        .auth-card .btn { margin-top: 8px; padding: 11px; font-size: 0.9rem; }
+        .auth-toggle {
+            text-align: center;
+            margin-top: 20px;
+            font-size: 0.82rem;
+            color: var(--text-dim);
+        }
+        .auth-toggle a {
+            color: var(--cyan);
+            text-decoration: none;
+            cursor: pointer;
+            font-weight: 500;
+        }
+        .auth-toggle a:hover { text-decoration: underline; }
+        .error-msg {
+            background: rgba(255,60,60,0.06);
+            border: 1px solid rgba(255,60,60,0.18);
+            border-radius: 8px;
+            padding: 10px 14px;
+            font-size: 0.82rem;
+            color: #ff7b7b;
+            display: none;
+        }
+        .error-msg.visible { display: block; }
+        .success-msg {
+            background: rgba(0,240,255,0.04);
+            border: 1px solid rgba(0,240,255,0.12);
+            border-radius: 8px;
+            padding: 10px 14px;
+            font-size: 0.82rem;
+            color: var(--cyan);
+            display: none;
+        }
+        .success-msg.visible { display: block; }
+
+        /* ======================== DASHBOARD ======================== */
+        .dashboard { display: none; flex: 1; flex-direction: column; }
+        .dashboard.active { display: flex; }
+        .auth-wrapper.hidden { display: none; }
+
+        .dash-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 18px;
+            padding: 18px 20px 24px;
+            flex: 1;
+        }
+        .card {
+            padding: 24px;
+            display: flex;
+            flex-direction: column;
+        }
+        .card-title {
+            font-size: 0.78rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.08em;
+            color: var(--text-dim);
+            margin-bottom: 16px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .card-title .dot {
+            width: 7px; height: 7px;
+            border-radius: 50%;
+            background: var(--cyan);
+            box-shadow: 0 0 8px var(--cyan);
+        }
+
+        /* ======================== UPLOAD ZONE ======================== */
+        .upload-zone {
+            flex: 1;
+            border: 2px dashed var(--border);
+            border-radius: 12px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 12px;
+            cursor: pointer;
+            transition: all 0.3s;
+            min-height: 180px;
+            position: relative;
+            overflow: hidden;
+        }
+        .upload-zone:hover, .upload-zone.dragover {
+            border-color: var(--cyan);
+            background: rgba(0,240,255,0.04);
+        }
+        .upload-zone .upload-icon {
+            font-size: 2.2rem;
+            opacity: 0.5;
+        }
+        .upload-zone .upload-text {
+            font-size: 0.88rem;
+            color: var(--text-dim);
+        }
+        .upload-zone .upload-hint {
+            font-size: 0.75rem;
+            color: var(--text-dim);
+            opacity: 0.6;
+        }
+        .upload-zone input[type="file"] {
+            position: absolute;
+            inset: 0;
+            opacity: 0;
+            cursor: pointer;
+        }
+        .upload-preview {
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            gap: 12px;
+            width: 100%;
+        }
+        .upload-preview.visible { display: flex; }
+        .upload-preview img {
+            max-height: 160px;
+            max-width: 100%;
+            border-radius: 8px;
+            border: 1px solid var(--border);
+            object-fit: contain;
+        }
+        .upload-preview .filename {
+            font-size: 0.8rem;
+            color: var(--text-dim);
+            font-family: var(--mono);
+        }
+        .upload-preview .file-actions {
+            display: flex;
+            gap: 8px;
+        }
+
+        /* ======================== RESULT ======================== */
+        .result-display {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 16px;
+            min-height: 180px;
+        }
+        .result-display .placeholder {
+            color: var(--text-dim);
+            font-size: 0.85rem;
+            opacity: 0.5;
+        }
+        .result-badge {
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            gap: 8px;
+        }
+        .result-badge.visible { display: flex; }
+        .result-badge .label {
+            font-size: 1.6rem;
+            font-weight: 700;
+            letter-spacing: -0.02em;
+        }
+        .result-badge .label.normal { color: #4ade80; }
+        .result-badge .label.pneumonia { color: #ff6688; }
+        .result-badge .confidence {
+            font-size: 0.85rem;
+            color: var(--text-dim);
+            font-family: var(--mono);
+        }
+        .result-badge .model-info {
+            font-size: 0.72rem;
+            color: var(--text-dim);
+            opacity: 0.6;
+        }
+
+        /* ======================== HISTORY ======================== */
+        .history-list {
+            flex: 1;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            max-height: 340px;
+            padding-right: 4px;
+        }
+        .history-list::-webkit-scrollbar { width: 4px; }
+        .history-list::-webkit-scrollbar-track { background: transparent; }
+        .history-list::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+        .history-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 12px 14px;
+            background: rgba(0,0,0,0.1);
+            border: 1px solid rgba(255,255,255,0.04);
+            border-radius: 10px;
+            font-size: 0.82rem;
+            transition: border-color 0.2s;
+        }
+        .history-item:hover { border-color: var(--border-active); }
+        .history-item .h-label { font-weight: 600; }
+        .history-item .h-label.normal { color: #4ade80; }
+        .history-item .h-label.pneumonia { color: #ff6688; }
+        .history-item .h-conf { color: var(--text-dim); font-family: var(--mono); font-size: 0.78rem; }
+        .history-item .h-date { color: var(--text-dim); font-size: 0.72rem; opacity: 0.6; }
+        .history-empty {
+            flex: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: var(--text-dim);
+            font-size: 0.82rem;
+            opacity: 0.5;
+        }
+
+        /* ======================== SPINNERS / LOADING ======================== */
+        .spinner {
+            width: 22px; height: 22px;
+            border: 2px solid var(--border);
+            border-top-color: var(--cyan);
+            border-radius: 50%;
+            animation: spin 0.7s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        /* ======================== RESPONSIVE ======================== */
+        @media (max-width: 768px) {
+            .dash-grid { grid-template-columns: 1fr; }
+            .topbar { margin: 10px 12px 0; padding: 12px 16px; }
+            .dash-grid { padding: 12px 12px 20px; }
+            .auth-card { padding: 28px 22px; }
+            .auth-wrapper { justify-content: center; padding: 20px; }
+        }
+
+        /* ======================== SCAN TEXT ANIMATION ======================== */
+        @keyframes scanPulse {
+            0%, 100% { opacity: 0.6; }
+            50% { opacity: 1; }
+        }
+        .scanning-indicator {
+            display: none;
+            align-items: center;
+            gap: 8px;
+            font-size: 0.85rem;
+            color: var(--cyan);
+            animation: scanPulse 1.5s ease-in-out infinite;
+        }
+        .scanning-indicator.visible { display: flex; }
+
+        /* ======================== PREDICT BUTTON STATE ======================== */
+        .predict-btn-content {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+    </style>
+</head>
+<body>
+
+<!-- ======================== THREE.JS BACKGROUND ======================== -->
+<canvas id="three-canvas"></canvas>
+
+<!-- ======================== UI LAYER ======================== -->
+<div id="ui-layer">
+
+    <!-- ===== AUTH PAGE ===== -->
+    <div id="auth-page" class="auth-wrapper">
+        <div class="auth-card glass">
+            <h1>PneumoniaAI</h1>
+            <p class="subtitle">AI-powered chest X-ray analysis</p>
+
+            <div id="auth-error" class="error-msg"></div>
+            <div id="auth-success" class="success-msg"></div>
+
+            <!-- Login Form -->
+            <form id="login-form" class="form-stack">
+                <div class="input-group">
+                    <label>Username or Email</label>
+                    <input class="input" type="text" id="login-username" placeholder="Enter username or email" required>
+                </div>
+                <div class="input-group">
+                    <label>Password</label>
+                    <input class="input" type="password" id="login-password" placeholder="Enter password" required>
+                </div>
+                <button type="submit" class="btn btn-primary" id="login-btn">Sign In</button>
+                <div class="auth-toggle">
+                    Don't have an account? <a id="show-register">Create one</a>
+                </div>
+            </form>
+
+            <!-- Register Form -->
+            <form id="register-form" class="form-stack" style="display:none;">
+                <div class="input-group">
+                    <label>Username</label>
+                    <input class="input" type="text" id="reg-username" placeholder="Choose a username" minlength="3" maxlength="50" required>
+                </div>
+                <div class="input-group">
+                    <label>Email</label>
+                    <input class="input" type="email" id="reg-email" placeholder="you@example.com" required>
+                </div>
+                <div class="input-group">
+                    <label>Password</label>
+                    <input class="input" type="password" id="reg-password" placeholder="Min 8 characters" minlength="8" maxlength="128" required>
+                </div>
+                <button type="submit" class="btn btn-primary" id="reg-btn">Create Account</button>
+                <div class="auth-toggle">
+                    Already have an account? <a id="show-login">Sign in</a>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ===== DASHBOARD ===== -->
+    <div id="dashboard" class="dashboard">
+        <div class="topbar glass">
+            <div class="topbar-brand">
+                <div class="icon">🫁</div>
+                PneumoniaAI
+            </div>
+            <div class="topbar-user">
+                <span class="email" id="user-email"></span>
+                <button class="btn btn-danger" id="logout-btn">Logout</button>
+            </div>
+        </div>
+
+        <div class="dash-grid">
+            <!-- Upload Card -->
+            <div class="card glass" id="upload-card">
+                <div class="card-title"><span class="dot"></span>Upload X-Ray</div>
+                <div id="upload-zone" class="upload-zone">
+                    <div class="upload-icon">📸</div>
+                    <div class="upload-text">Drop chest X-ray here or click to browse</div>
+                    <div class="upload-hint">JPEG or PNG, max 10 MB</div>
+                    <input type="file" id="file-input" accept="image/jpeg,image/png">
+                </div>
+                <div id="upload-preview" class="upload-preview">
+                    <img id="preview-img" src="" alt="Preview">
+                    <span class="filename" id="preview-filename"></span>
+                    <div class="file-actions">
+                        <button class="btn btn-primary" id="upload-btn">Upload &amp; Replace</button>
+                        <button class="btn" id="cancel-upload-btn">Cancel</button>
+                    </div>
+                </div>
+                <div id="upload-status" class="success-msg" style="margin-top:12px;"></div>
+            </div>
+
+            <!-- Predict Card -->
+            <div class="card glass" id="predict-card">
+                <div class="card-title"><span class="dot"></span>Analysis</div>
+                <div class="result-display">
+                    <div id="result-placeholder" class="placeholder">Upload an X-ray to begin analysis</div>
+                    <div id="scanning-indicator" class="scanning-indicator">
+                        <div class="spinner"></div>
+                        Scanning lung tissue...
+                    </div>
+                    <div id="result-badge" class="result-badge">
+                        <div class="label" id="result-label"></div>
+                        <div class="confidence" id="result-confidence"></div>
+                        <div class="model-info" id="result-model"></div>
+                    </div>
+                </div>
+                <button class="btn btn-primary" id="predict-btn" disabled style="margin-top:16px; width:100%; padding:12px;">
+                    <span class="predict-btn-content" id="predict-btn-content">Run Prediction</span>
+                </button>
+            </div>
+
+            <!-- History Card (full width) -->
+            <div class="card glass" style="grid-column: 1 / -1;">
+                <div class="card-title"><span class="dot"></span>Prediction History</div>
+                <div id="history-list" class="history-list">
+                    <div id="history-empty" class="history-empty">No predictions yet</div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- ======================== MAIN SCRIPT ======================== -->
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+
+/* ==================================================================
+   CONFIG
+   ================================================================== */
+const API_BASE = 'http://localhost:8000';
+const LUNG_COUNT = 16000;
+const FABRIC_COUNT = 12000;
+const SPEED_MULT = 1;
+
+/* ==================================================================
+   AUTH STATE
+   ================================================================== */
+let token = localStorage.getItem('pneumonia_token');
+let currentUser = null;
+let activeImageId = null;
+
+/* ==================================================================
+   DOM REFS
+   ================================================================== */
+const authPage = document.getElementById('auth-page');
+const dashboard = document.getElementById('dashboard');
+const loginForm = document.getElementById('login-form');
+const registerForm = document.getElementById('register-form');
+const authError = document.getElementById('auth-error');
+const authSuccess = document.getElementById('auth-success');
+const userEmail = document.getElementById('user-email');
+const uploadZone = document.getElementById('upload-zone');
+const fileInput = document.getElementById('file-input');
+const uploadPreview = document.getElementById('upload-preview');
+const previewImg = document.getElementById('preview-img');
+const previewFilename = document.getElementById('preview-filename');
+const uploadBtn = document.getElementById('upload-btn');
+const cancelUploadBtn = document.getElementById('cancel-upload-btn');
+const uploadStatus = document.getElementById('upload-status');
+const predictBtn = document.getElementById('predict-btn');
+const predictBtnContent = document.getElementById('predict-btn-content');
+const scanningIndicator = document.getElementById('scanning-indicator');
+const resultPlaceholder = document.getElementById('result-placeholder');
+const resultBadge = document.getElementById('result-badge');
+const resultLabel = document.getElementById('result-label');
+const resultConfidence = document.getElementById('result-confidence');
+const resultModel = document.getElementById('result-model');
+const historyList = document.getElementById('history-list');
+const historyEmpty = document.getElementById('history-empty');
+
+/* ==================================================================
+   API HELPERS
+   ================================================================== */
+async function api(path, opts = {}) {
+    const headers = { ...opts.headers };
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+    if (opts.body && !(opts.body instanceof FormData)) {
+        headers['Content-Type'] = 'application/json';
+        opts.body = JSON.stringify(opts.body);
+    }
+    const res = await fetch(`${API_BASE}${path}`, { ...opts, headers });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw { status: res.status, data };
+    return data;
+}
+
+function showError(el, msg) { el.textContent = msg; el.classList.add('visible'); }
+function hideError(el) { el.classList.remove('visible'); }
+
+/* ==================================================================
+   AUTH
+   ================================================================== */
+function showAuth() {
+    authPage.classList.remove('hidden');
+    dashboard.classList.remove('active');
+    hideError(authError);
+    hideError(authSuccess);
+}
+function showDashboard(user) {
+    authPage.classList.add('hidden');
+    dashboard.classList.add('active');
+    userEmail.textContent = user.email;
+}
+
+document.getElementById('show-register').onclick = () => {
+    loginForm.style.display = 'none';
+    registerForm.style.display = 'flex';
+    hideError(authError);
+    hideError(authSuccess);
+};
+document.getElementById('show-login').onclick = () => {
+    registerForm.style.display = 'none';
+    loginForm.style.display = 'flex';
+    hideError(authError);
+    hideError(authSuccess);
+};
+
+loginForm.onsubmit = async (e) => {
+    e.preventDefault();
+    hideError(authError);
+    const id = document.getElementById('login-username').value.trim();
+    const password = document.getElementById('login-password').value;
+    const btn = document.getElementById('login-btn');
+    btn.disabled = true; btn.textContent = 'Signing in...';
+    try {
+        const body = /\@/.test(id) ? { email: id, password } : { username: id, password };
+        const data = await api('/auth/login', { method: 'POST', body });
+        token = data.access_token;
+        localStorage.setItem('pneumonia_token', token);
+        await loadUser();
+    } catch (err) {
+        showError(authError, err?.data?.detail || 'Login failed. Check your credentials.');
+    } finally {
+        btn.disabled = false; btn.textContent = 'Sign In';
+    }
+};
+
+registerForm.onsubmit = async (e) => {
+    e.preventDefault();
+    hideError(authError);
+    hideError(authSuccess);
+    const username = document.getElementById('reg-username').value.trim();
+    const email = document.getElementById('reg-email').value.trim();
+    const password = document.getElementById('reg-password').value;
+    const btn = document.getElementById('reg-btn');
+    btn.disabled = true; btn.textContent = 'Creating...';
+    try {
+        await api('/auth/register', { method: 'POST', body: { username, email, password } });
+        showError(authSuccess, 'Account created! You can now sign in.');
+        registerForm.style.display = 'none';
+        loginForm.style.display = 'flex';
+        document.getElementById('login-username').value = username;
+    } catch (err) {
+        showError(authError, err?.data?.detail || 'Registration failed.');
+    } finally {
+        btn.disabled = false; btn.textContent = 'Create Account';
+    }
+};
+
+document.getElementById('logout-btn').onclick = () => {
+    token = null;
+    currentUser = null;
+    activeImageId = null;
+    localStorage.removeItem('pneumonia_token');
+    showAuth();
+};
+
+async function loadUser() {
+    try {
+        currentUser = await api('/auth/me');
+        showDashboard(currentUser);
+        resetUpload();
+        resetResult();
+        loadHistory();
+    } catch {
+        token = null;
+        localStorage.removeItem('pneumonia_token');
+        showAuth();
+    }
+}
+
+/* ==================================================================
+   FILE UPLOAD
+   ================================================================== */
+let selectedFile = null;
+
+function resetUpload() {
+    selectedFile = null;
+    activeImageId = null;
+    uploadZone.style.display = '';
+    uploadPreview.classList.remove('visible');
+    uploadStatus.classList.remove('visible');
+    fileInput.value = '';
+    predictBtn.disabled = true;
+}
+
+uploadZone.addEventListener('dragover', (e) => { e.preventDefault(); uploadZone.classList.add('dragover'); });
+uploadZone.addEventListener('dragleave', () => uploadZone.classList.remove('dragover'));
+uploadZone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    uploadZone.classList.remove('dragover');
+    if (e.dataTransfer.files.length) handleFileSelect(e.dataTransfer.files[0]);
+});
+fileInput.onchange = () => { if (fileInput.files.length) handleFileSelect(fileInput.files[0]); };
+
+function handleFileSelect(file) {
+    const valid = ['image/jpeg', 'image/png'];
+    if (!valid.includes(file.type)) { showError(uploadStatus, 'Only JPEG and PNG files are accepted.'); return; }
+    if (file.size > 10 * 1024 * 1024) { showError(uploadStatus, 'File exceeds 10 MB limit.'); return; }
+    hideError(uploadStatus);
+    selectedFile = file;
+    previewImg.src = URL.createObjectURL(file);
+    previewFilename.textContent = `${file.name} (${(file.size / 1024).toFixed(0)} KB)`;
+    uploadZone.style.display = 'none';
+    uploadPreview.classList.add('visible');
+}
+
+cancelUploadBtn.onclick = resetUpload;
+
+uploadBtn.onclick = async () => {
+    if (!selectedFile) return;
+    uploadBtn.disabled = true; uploadBtn.textContent = 'Uploading...';
+    hideError(uploadStatus);
+    try {
+        const fd = new FormData();
+        fd.append('file', selectedFile);
+        const data = await api('/images/upload', { method: 'POST', body: fd });
+        activeImageId = data.id;
+        uploadStatus.textContent = `Uploaded — ${data.original_filename}`;
+        uploadStatus.classList.add('visible');
+        uploadPreview.classList.remove('visible');
+        uploadZone.style.display = '';
+        uploadZone.querySelector('.upload-text').textContent = 'Drop another X-ray here or click to browse';
+        fileInput.value = '';
+        predictBtn.disabled = false;
+        resetResult();
+    } catch (err) {
+        showError(uploadStatus, err?.data?.detail || 'Upload failed.');
+    } finally {
+        uploadBtn.disabled = false; uploadBtn.textContent = 'Upload & Replace';
+    }
+};
+
+/* ==================================================================
+   PREDICTION
+   ================================================================== */
+function resetResult() {
+    resultPlaceholder.style.display = '';
+    scanningIndicator.classList.remove('visible');
+    resultBadge.classList.remove('visible');
+}
+
+            predictBtn.onclick = async () => {
+    if (!activeImageId) return;
+    predictBtn.disabled = true;
+    resultPlaceholder.style.display = 'none';
+    scanningIndicator.classList.add('visible');
+    resultBadge.classList.remove('visible');
+    predictBtnContent.innerHTML = '<div class="spinner"></div> Analyzing...';
+    try {
+        const data = await api(`/predict/${activeImageId}`, { method: 'POST' });
+        scanningIndicator.classList.remove('visible');
+        resultBadge.classList.add('visible');
+        const isNormal = data.prediction_code === 0;
+        resultLabel.textContent = data.prediction_label;
+        resultLabel.className = 'label ' + (isNormal ? 'normal' : 'pneumonia');
+        resultConfidence.textContent = data.confidence != null ? `Confidence: ${(data.confidence * 100).toFixed(1)}%` : '';
+        resultModel.textContent = data.model_version ? `Model: ${data.model_version}` : '';
+        predictBtnContent.innerHTML = 'Run Prediction';
+        predictBtn.disabled = false;
+        uploadZone.style.display = '';
+        uploadZone.querySelector('.upload-text').textContent = 'Drop another X-ray here or click to browse';
+        fileInput.value = '';
+        loadHistory();
+    } catch (err) {
+        scanningIndicator.classList.remove('visible');
+        resultPlaceholder.style.display = '';
+        showError(uploadStatus, err?.data?.detail || 'Prediction failed.');
+    } finally {
+        predictBtn.disabled = false;
+        predictBtnContent.innerHTML = 'Run Prediction';
+    }
+};
+
+/* ==================================================================
+   HISTORY
+   ================================================================== */
+async function loadHistory() {
+    try {
+        const items = await api('/predictions?limit=20&offset=0');
+        if (!items.length) {
+            historyEmpty.style.display = '';
+            return;
+        }
+        historyEmpty.style.display = 'none';
+        historyList.innerHTML = '';
+        for (const p of items) {
+            const isNormal = p.prediction_code === 0;
+            const div = document.createElement('div');
+            div.className = 'history-item';
+            div.innerHTML = `
+                <div>
+                    <span class="h-label ${isNormal ? 'normal' : 'pneumonia'}">${p.prediction_label}</span>
+                    <span class="h-conf">${p.confidence != null ? ` — ${(p.confidence * 100).toFixed(1)}%` : ''}</span>
+                </div>
+                <span class="h-date">${new Date(p.created_at).toLocaleDateString()} ${new Date(p.created_at).toLocaleTimeString()}</span>
+            `;
+            historyList.appendChild(div);
+        }
+    } catch { /* silent */ }
+}
+
+/* ==================================================================
+   INIT AUTH STATE
+   ================================================================== */
+if (token) { loadUser(); } else { showAuth(); }
+
+
+/* ==================================================================
+   THREE.JS — LUNGS PARTICLE SCENE
+   ================================================================== */
+const canvas = document.getElementById('three-canvas');
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0x000000, 0.006);
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 3000);
+camera.position.set(30, 25, 160);
+
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.autoRotate = true;
+controls.autoRotateSpeed = 0.9;
+controls.target.set(20, 10, 0);
+
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 1.5, 0.4, 0.85);
+bloomPass.strength = 1.7; bloomPass.radius = 0.55; bloomPass.threshold = 0.08;
+composer.addPass(bloomPass);
+
+/* ---- LUNGS MESH ---- */
+const dummy = new THREE.Object3D();
+const color = new THREE.Color();
+const target = new THREE.Vector3();
+
+const geometry = new THREE.TetrahedronGeometry(0.28);
+const material = new THREE.MeshBasicMaterial({ color: 0xffffff });
+
+const instancedMesh = new THREE.InstancedMesh(geometry, material, LUNG_COUNT);
+instancedMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+scene.add(instancedMesh);
+
+const positions = [];
+for (let i = 0; i < LUNG_COUNT; i++) {
+    positions.push(new THREE.Vector3((Math.random() - 0.5) * 80, (Math.random() - 0.5) * 80, (Math.random() - 0.5) * 80));
+    instancedMesh.setColorAt(i, color.setHex(0xff6688));
+}
+
+/* ---- BACKGROUND FABRIC ---- */
+const fabricDummy = new THREE.Object3D();
+const fabricColor = new THREE.Color();
+const fabricTarget = new THREE.Vector3();
+
+const fabricGeo = new THREE.TetrahedronGeometry(0.35);
+const fabricMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+
+const fabricMesh = new THREE.InstancedMesh(fabricGeo, fabricMat, FABRIC_COUNT);
+fabricMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+scene.add(fabricMesh);
+
+const fabricPositions = [];
+for (let i = 0; i < FABRIC_COUNT; i++) {
+    fabricPositions.push(new THREE.Vector3((Math.random() - 0.5) * 200, (Math.random() - 0.5) * 200, (Math.random() - 0.5) * 60 - 80));
+    fabricMesh.setColorAt(i, fabricColor.setHex(0x2244aa));
+}
+
+/* ---- SCAN LINE ---- */
+const scanGeo = new THREE.PlaneGeometry(160, 6);
+const scanMat = new THREE.MeshBasicMaterial({
+    color: 0x00f0ff, transparent: true, opacity: 0.35,
+    side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false
+});
+const scanPlane = new THREE.Mesh(scanGeo, scanMat);
+scanPlane.rotation.x = -Math.PI / 2;
+scene.add(scanPlane);
+
+const coreGeo = new THREE.PlaneGeometry(160, 1.2);
+const coreMat = new THREE.MeshBasicMaterial({
+    color: 0xaaffff, transparent: true, opacity: 0.7,
+    side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false
+});
+const scanCore = new THREE.Mesh(coreGeo, coreMat);
+scanCore.rotation.x = -Math.PI / 2;
+scene.add(scanCore);
+
+/* ---- ANIMATION ---- */
+const clock = new THREE.Clock();
+const PARAMS = {
+    breath: 1.2, size: 55, spread: 1.0, scanSpeed: 1.0,
+    scale: 220, freq: 1.8, amp: 14, speed: 0.9, wells: 2, pull: 12, twist: 1.6
+};
+
+function animate() {
+    requestAnimationFrame(animate);
+    const delta = clock.getDelta();
+    const time = clock.getElapsedTime() * SPEED_MULT;
+    controls.update();
+
+    /* Scan line */
+    const size = PARAMS.size;
+    const scanTop = size * 0.85;
+    const scanBottom = -size * 0.75;
+    const scanSpan = scanTop - scanBottom;
+    const cycle = (time * PARAMS.scanSpeed * 0.55) % 2.0;
+    const tri = cycle < 1.0 ? cycle : 2.0 - cycle;
+    const scanY = scanTop - tri * scanSpan;
+    scanPlane.position.y = scanY;
+    scanCore.position.y = scanY;
+    scanMat.opacity = 0.28 + 0.12 * Math.sin(time * 6);
+    coreMat.opacity = 0.55 + 0.25 * Math.sin(time * 8);
+
+    /* Background fabric */
+    const fScale = PARAMS.scale;
+    const fFreq = PARAMS.freq;
+    const fAmp = PARAMS.amp;
+    const fSpeed = PARAMS.speed;
+    const fWells = PARAMS.wells;
+    const fPull = PARAMS.pull;
+    const fTwist = PARAMS.twist;
+    const t = time * fSpeed;
+
+    for (let i = 0; i < FABRIC_COUNT; i++) {
+        const u = (Math.sin(i * 12.9898) * 43758.5453) % 1.0;
+        const v = (Math.sin(i * 78.233) * 12345.6789) % 1.0;
+        let x = (u * 2.0 - 1.0) * fScale;
+        let y = (v * 2.0 - 1.0) * fScale;
+
+        const wave =
+            Math.sin(x * 0.015 * fFreq + t) +
+            Math.sin(y * 0.015 * fFreq - t * 0.75) +
+            Math.sin((x + y) * 0.008 * fFreq + t * 0.4) * 0.5;
+        let z = wave * fAmp - 90;
+
+        const w1x = Math.sin(t * 0.25) * fScale * 0.38;
+        const w1y = Math.cos(t * 0.18) * fScale * 0.38;
+        const w2x = Math.sin(t * 0.42 + 2.1) * fScale * 0.28;
+        const w2y = Math.cos(t * 0.33 + 1.2) * fScale * 0.28;
+
+        const d1 = Math.sqrt((x - w1x) ** 2 + (y - w1y) ** 2 + 6);
+        const d2 = Math.sqrt((x - w2x) ** 2 + (y - w2y) ** 2 + 6);
+        const bend1 = -fPull / d1;
+        const bend2 = -fPull / d2;
+        z += (bend1 + bend2) * (fWells > 1 ? 1 : fWells * 0.5);
+
+        const ang = fTwist * (bend1 - bend2) * 0.015;
+        const cosA = Math.cos(ang), sinA = Math.sin(ang);
+        const tx = x * cosA - y * sinA;
+        const ty = x * sinA + y * cosA;
+        fabricTarget.set(tx, ty, z);
+
+        const depth = Math.abs(z + 90) / (fAmp + 0.001);
+        const hue = (0.58 - depth * 0.35 + 0.04 * Math.sin(t * 0.5)) % 1.0;
+        fabricColor.setHSL(hue, 0.45 + 0.35 * depth, 0.12 + 0.35 * (1 - depth * 0.7));
+
+        const nearWell = Math.min(1, 8 / d1) + Math.min(1, 8 / d2);
+        if (nearWell > 0.3) fabricColor.offsetHSL(0.05, 0.1, 0.15 * nearWell);
+
+        fabricPositions[i].lerp(fabricTarget, 0.06);
+        fabricDummy.position.copy(fabricPositions[i]);
+        fabricDummy.updateMatrix();
+        fabricMesh.setMatrixAt(i, fabricDummy.matrix);
+        fabricMesh.setColorAt(i, fabricColor);
+    }
+    fabricMesh.instanceMatrix.needsUpdate = true;
+    fabricMesh.instanceColor.needsUpdate = true;
+
+    /* Lungs */
+    const N = LUNG_COUNT;
+    const nLeft = Math.floor(N * 0.42);
+    const nRight = Math.floor(N * 0.42);
+    const nTrach = Math.floor(N * 0.08);
+    const nBronchi = N - nLeft - nRight - nTrach;
+    const breathFactor = 1 + 0.07 * Math.sin(time * PARAMS.breath);
+    const rotY = time * 0.32;
+    const cosR = Math.cos(rotY), sinR = Math.sin(rotY);
+    const GOLDEN = Math.PI * (3 - Math.sqrt(5));
+
+    function lungPoint(idx, total, side) {
+        const f = (idx + 0.5) / total;
+        let ly = (0.5 - f) * PARAMS.size * 1.15;
+        const baseRadius = PARAMS.size * 0.48 * (0.55 + 0.45 * f);
+        const medialPull = 0.18 * PARAMS.size * (1 - Math.abs(f - 0.4) * 1.5);
+        const angle = idx * GOLDEN;
+        const r = baseRadius * Math.sqrt((idx % 1700) / 1700);
+        let lx = Math.cos(angle) * r;
+        let lz = Math.sin(angle) * r;
+        lx = lx * 0.85 + side * (PARAMS.size * 0.32 * PARAMS.spread + medialPull * 0.3);
+        if (side * lx < PARAMS.size * 0.15) lx += side * 0.12 * PARAMS.size;
+        lz *= 0.75;
+        const waist = 1 - 0.12 * Math.sin(f * Math.PI * 1.6);
+        lx *= waist; lz *= waist;
+        return { lx, ly, lz };
+    }
+
+    for (let i = 0; i < LUNG_COUNT; i++) {
+        let px = 0, py = 0, pz = 0;
+        let particleType = 0;
+
+        if (i < nLeft) {
+            const p = lungPoint(i, nLeft, -1);
+            px = p.lx; py = p.ly; pz = p.lz;
+        } else if (i < nLeft + nRight) {
+            const p = lungPoint(i - nLeft, nRight, +1);
+            px = p.lx; py = p.ly; pz = p.lz;
+        } else if (i < nLeft + nRight + nTrach) {
+            const j = i - nLeft - nRight;
+            const f = j / nTrach;
+            py = PARAMS.size * 0.35 + f * PARAMS.size * 0.55;
+            const angle = j * GOLDEN * 0.7;
+            const r = PARAMS.size * 0.07 * Math.sqrt((j % 200) / 200);
+            px = Math.cos(angle) * r;
+            pz = Math.sin(angle) * r;
+            particleType = 1;
+        } else {
+            const j = i - nLeft - nRight - nTrach;
+            const isLeft = (j % 2 === 0);
+            const side = isLeft ? -1 : 1;
+            const branch = (j * 0.5) / (nBronchi * 0.5);
+            const t2 = branch;
+            px = side * (PARAMS.size * 0.08 + t2 * PARAMS.size * 0.38 * PARAMS.spread);
+            py = PARAMS.size * 0.28 - t2 * PARAMS.size * 0.35;
+            pz = (Math.sin(j * 2.7) * 0.12 + Math.cos(j * 1.9) * 0.08) * PARAMS.size * (0.3 + t2);
+            const thick = PARAMS.size * 0.045 * (1 - t2 * 0.5);
+            const offA = ((j * 13) % 100) / 100 * Math.PI * 2;
+            px += Math.cos(offA) * thick;
+            pz += Math.sin(offA) * thick;
+            particleType = 2;
+        }
+
+        px *= breathFactor; pz *= breathFactor;
+        py *= 1 + (breathFactor - 1) * 0.4;
+        const rx = px * cosR - pz * sinR;
+        const rz = px * sinR + pz * cosR;
+        px = rx; pz = rz;
+        target.set(px, py, pz);
+
+        if (particleType === 1) {
+            color.setHSL(0.05, 0.25, 0.78);
+        } else if (particleType === 2) {
+            color.setHSL(0.0, 0.55, 0.55);
+        } else {
+            color.setHSL(0.98 + (i % 40) * 0.0004, 0.65 + (i % 17) * 0.008, 0.48 + (i % 23) * 0.006);
+        }
+
+        const distToScan = Math.abs(py - scanY);
+        const intensity = Math.max(0, 1 - distToScan / 8.0);
+        if (intensity > 0.01) {
+            const highlight = new THREE.Color(0x88ffff);
+            const boost = intensity * intensity;
+            color.lerp(highlight, boost * 0.85);
+            color.multiplyScalar(1 + boost * 1.4);
+        }
+
+        positions[i].lerp(target, 0.12);
+        dummy.position.copy(positions[i]);
+        dummy.updateMatrix();
+        instancedMesh.setMatrixAt(i, dummy.matrix);
+        instancedMesh.setColorAt(i, color);
+    }
+    instancedMesh.instanceMatrix.needsUpdate = true;
+    instancedMesh.instanceColor.needsUpdate = true;
+
+    composer.render();
+}
+animate();
+
+window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    composer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>
